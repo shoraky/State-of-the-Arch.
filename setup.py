@@ -10,6 +10,7 @@ from pathlib import Path
 TORCH_VERSION = "2.10.0"
 TORCHVISION_VERSION = "0.25.0"
 MAMBA_VERSION = "2.3.2.post1"
+CAUSAL_VERSION = "1.7.0"
 PYTHON_VERSIONS = {(3, 10), (3, 11), (3, 12), (3, 13)}
 
 
@@ -42,7 +43,14 @@ def main():
             not torch.version.cuda or not torch.version.cuda.startswith("13.") or
             not torch._C._GLIBCXX_USE_CXX11_ABI):
         raise RuntimeError("PyTorch build does not match the pinned Mamba CUDA wheel")
+    tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    causal_wheel = (f"https://github.com/Dao-AILab/causal-conv1d/releases/download/v{CAUSAL_VERSION}/"
+                    f"causal_conv1d-{CAUSAL_VERSION}%2Bcu13torch2.10cxx11abiTRUE-"
+                    f"{tag}-{tag}-linux_x86_64.whl")
+    install(causal_wheel)
     install(wheel)
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(root / "tests"),
+                    "-p", "test_vim_cuda.py", "-v"], cwd=root, check=True)
     if not torch.cuda.is_available() or "T4" not in torch.cuda.get_device_name(0):
         raise RuntimeError("This runtime requires an NVIDIA T4 GPU")
     import selective_scan_cuda  # noqa: F401

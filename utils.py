@@ -22,9 +22,9 @@ MODELS = {
 }
 PRETRAINED_SOURCES = {
     "resnet": {
-        "name": "ResNet50_Weights.IMAGENET1K_V1",
-        "url": "https://download.pytorch.org/models/resnet50-0676ba61.pth",
-        "sha256": "0676ba61b6795bbe1773cffd859882e5e297624d384b6993f7c9e683e722fb8a",
+        "name": "ResNet18_Weights.IMAGENET1K_V1",
+        "url": "https://download.pytorch.org/models/resnet18-f37072fd.pth",
+        "sha256_prefix": "f37072fd",
         "license": "BSD-3-Clause",
     },
     "deit": {
@@ -42,17 +42,38 @@ PRETRAINED_SOURCES = {
 }
 
 
-def load_model_spec(name):
+RESOLUTIONS = (224, 384, 592)
+
+
+def load_model_spec(name, image_size=None):
     if name not in MODELS:
         raise ValueError(f"Unknown model: {name}")
     config = yaml.safe_load((ROOT / "configs" / f"{name}.yaml").read_text())
     if config["architecture"] != name:
         raise ValueError(f"Invalid model config for {name}")
+    size = config["input_size"] if image_size is None else image_size
+    if size not in RESOLUTIONS:
+        raise ValueError(f"Resolution must be one of {RESOLUTIONS}")
     kwargs = dict(config["model_kwargs"])
     if name != "resnet":
-        kwargs["image_size"] = config["input_size"]
+        kwargs["image_size"] = size
     kwargs["num_classes"] = config["num_classes"]
-    return kwargs, config["expected_parameters"], config["input_size"]
+    extra = 0 if name == "resnet" else ((size // 16)**2 - 196) * 192
+    return kwargs, config["expected_parameters"] + extra, size
+
+
+def expected_parameter_count(name, num_classes, image_size=224):
+    """Adjust configured classifier parameter count for a dataset's class count."""
+    kwargs, expected, _ = load_model_spec(name, image_size)
+    if num_classes < 1:
+        raise ValueError("num_classes must be positive")
+    if name == "resnet":
+        features = 512
+    elif name == "deit":
+        features = 192
+    else:
+        features = 192
+    return expected + (num_classes - kwargs["num_classes"]) * (features + 1)
 
 
 def build_model(name, kwargs):
@@ -105,6 +126,18 @@ def load_pretrained_weights(name, model):
     if (head_weight.shape != (1000, local_head.shape[1]) or
             head_bias.shape != (1000,)):
         raise RuntimeError(f"{name} official checkpoint has no 1000-class head")
+    adaptations = []
+    if name in {"deit", "vim"}:
+        if "pos_embed" not in state or state["pos_embed"].shape != (1, 197, 192):
+            raise RuntimeError("Expected original 224-pixel pretrained positional embeddings")
+        state = dict(state)
+        if model_state["pos_embed"].shape != state["pos_embed"].shape:
+            state["pos_embed"] = interpolate_positions(
+                state["pos_embed"], model.image_size, middle_cls=name == "vim")
+            adaptations.append({"tensor": "pos_embed", "source_grid": [14, 14],
+                                "target_grid": [model.image_size // 16] * 2,
+                                "mode": "bicubic", "align_corners": False,
+                                "cls": "middle" if name == "vim" else "first"})
     # The older torchvision V1 file predates BatchNorm's num_batches_tracked buffer.
     missing_counters = {key for key in model_state.keys() - state.keys()
                         if name == "resnet" and key.endswith(".num_batches_tracked")}
@@ -116,7 +149,7 @@ def load_pretrained_weights(name, model):
     loaded.update({key: model_state[key] for key in expected_head | missing_counters})
     model.load_state_dict(loaded, strict=True)
     return {"url": PRETRAINED_SOURCES[name]["url"], "sha256": file_sha256(path),
-            "initialized_buffers": sorted(missing_counters)}
+            "initialized_buffers": sorted(missing_counters), "adaptations": adaptations}
 
 
 def parameter_count(model):
@@ -146,10 +179,36 @@ def file_sha256(path):
     return sha.hexdigest()
 
 
+def experiment_identity(resolved):
+    # Runtime memory and file locations do not define the experiment.
+    return {key: value for key, value in resolved.items()
+            if key not in {"environment", "git_revision"}} | {
+        "data": {key: value for key, value in resolved.get("data", {}).items()
+                 if key not in {"data_dir", "download"}}}
+
+
 def make_run_id(resolved):
-    return (f"{resolved['model']}_"
-            f"seed{resolved['seed']}_"
-            f"{digest(resolved)[:10]}")
+    size = resolved.get("data", {}).get("image_size", 224)
+    return (f"{resolved['model']}_{resolved.get('dataset', 'aid')}_r{size}_"
+            f"seed{resolved['seed']}_{digest(experiment_identity(resolved))[:10]}")
+
+
+def interpolate_positions(position, image_size, middle_cls=False):
+    """Resize only the 14x14 patch grid, preserving the separate CLS position."""
+    if image_size not in RESOLUTIONS:
+        raise ValueError(f"Resolution must be one of {RESOLUTIONS}")
+    if position.shape[1] != 197:
+        raise ValueError("Expected a 14x14 source grid and one CLS token")
+    index = 98 if middle_cls else 0
+    cls = position[:, index:index + 1]
+    patches = torch.cat((position[:, :index], position[:, index + 1:]), dim=1)
+    grid = image_size // 16
+    patches = torch.nn.functional.interpolate(
+        patches.float().reshape(1, 14, 14, -1).permute(0, 3, 1, 2),
+        size=(grid, grid), mode="bicubic", align_corners=False)
+    patches = patches.permute(0, 2, 3, 1).reshape(1, grid * grid, -1).to(position.dtype)
+    index = grid * grid // 2 if middle_cls else 0
+    return torch.cat((patches[:, :index], cls, patches[:, index:]), dim=1)
 
 
 def load_best_checkpoint(path, device):
@@ -186,3 +245,23 @@ def save_checkpoint(path, data):
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(data, temporary)
     os.replace(temporary, path)
+
+
+def atomic_copy(source, destination):
+    """Replace a persistent weight only after a complete checksum-verified copy."""
+    source, destination = Path(source), Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staging = destination.with_suffix(destination.suffix + ".tmp")
+    shutil.copyfile(source, staging)
+    if file_sha256(staging) != file_sha256(source):
+        raise IOError(f"Weight copy checksum mismatch: {destination}")
+    os.replace(staging, destination)
+
+
+def default_drive_root():
+    if os.environ.get("COLAB_RELEASE_TAG") or os.environ.get("COLAB_BACKEND_VERSION"):
+        root = Path("/content/drive/MyDrive/SOTA")
+        if not root.parent.is_dir():
+            raise RuntimeError("Mount Google Drive at /content/drive before training")
+        return root
+    return None

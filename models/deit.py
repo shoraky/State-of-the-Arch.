@@ -64,12 +64,12 @@ class DeiT(nn.Module):
 
     def __init__(self, image_size=224, num_classes=30):
         super().__init__()
-        if image_size != 224:
-            raise ValueError("DeiT-Tiny pretrained checkpoint requires 224x224 input")
+        if image_size not in (224, 384, 592):
+            raise ValueError("Supported resolutions: 224, 384, 592")
         self.image_size = image_size
         self.patch_embed = PatchEmbed()
         self.cls_token = nn.Parameter(torch.zeros(1, 1, 192))
-        self.pos_embed = nn.Parameter(torch.zeros(1, 197, 192))
+        self.pos_embed = nn.Parameter(torch.zeros(1, (image_size // 16)**2 + 1, 192))
         self.pos_drop = nn.Dropout(0.0)
         self.blocks = nn.Sequential(*(Block() for _ in range(12)))
         self.norm = nn.LayerNorm(192, eps=1e-6)
@@ -77,7 +77,7 @@ class DeiT(nn.Module):
 
     def forward(self, x):
         if x.ndim != 4 or x.shape[1:] != (3, self.image_size, self.image_size):
-            raise ValueError("Expected [B, 3, 224, 224] images")
+            raise ValueError(f"Expected [B, 3, {self.image_size}, {self.image_size}] images")
         x = self.patch_embed(x)
         x = torch.cat((self.cls_token.expand(x.shape[0], -1, -1), x), dim=1)
         x = self.blocks(self.pos_drop(x + self.pos_embed))
