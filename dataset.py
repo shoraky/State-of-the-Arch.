@@ -7,6 +7,7 @@ import math
 import random
 import shutil
 import tempfile
+import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
@@ -51,11 +52,19 @@ def download_aid(data_dir="data", url=DATA_URL, sha256=DATA_SHA256):
     with tempfile.TemporaryDirectory(dir=data_dir) as temporary:
         archive_path = Path(temporary) / "AID.zip"
         digest = hashlib.sha256()
-        print(f"Downloading AID from {url}")
+        print(f"[DATA] Downloading AID from {url}", flush=True)
+        started = updated = time.monotonic()
+        downloaded = 0
         with urlopen(url, timeout=120) as source, archive_path.open("wb") as output:
             while chunk := source.read(1024 * 1024):
                 output.write(chunk)
                 digest.update(chunk)
+                downloaded += len(chunk)
+                if time.monotonic() - updated >= 10:
+                    print(f"[DATA] Downloaded {downloaded / 2**20:.0f} MiB "
+                          f"in {time.monotonic() - started:.0f}s", flush=True)
+                    updated = time.monotonic()
+        print(f"[DATA] Download complete: {downloaded / 2**20:.0f} MiB; verifying archive", flush=True)
         if digest.hexdigest() != sha256:
             raise RuntimeError("AID archive checksum mismatch; download was not extracted")
 
@@ -67,11 +76,18 @@ def download_aid(data_dir="data", url=DATA_URL, sha256=DATA_SHA256):
                     raise RuntimeError(f"Unsafe archive entry: {member.filename}")
                 if ((member.external_attr >> 16) & 0o170000) == 0o120000:
                     raise RuntimeError(f"Archive contains a symlink: {member.filename}")
-            archive.extractall(temporary)
+            print(f"[DATA] Extracting {len(archive.infolist())} archive entries", flush=True)
+            updated = time.monotonic()
+            for index, member in enumerate(archive.infolist(), 1):
+                archive.extract(member, temporary)
+                if time.monotonic() - updated >= 10:
+                    print(f"[DATA] Extracted {index}/{len(archive.infolist())} entries", flush=True)
+                    updated = time.monotonic()
 
         extracted = Path(temporary) / DATA_DIRNAME
         _check_layout(extracted, full=full)
         shutil.move(str(extracted), str(target))
+    print(f"[DATA] AID ready: {target}", flush=True)
     return target
 
 
@@ -149,7 +165,9 @@ def create_datasets(data_dir="data", split_seed=42,
     """Return the fixed train, validation, and test subsets of AID."""
     if dataset != "aid":
         raise ValueError("Only the AID dataset is supported")
+    print(f"[DATA] Preparing AID at {Path(data_dir).expanduser()} (split seed {split_seed})", flush=True)
     root = download_aid(data_dir) if download else Path(data_dir).expanduser() / DATA_DIRNAME
+    print("[DATA] Indexing original class-folder images", flush=True)
     train_data = AID(root, train_transform)
     eval_data = AID(root, eval_transform)
     train_indices, val_indices, test_indices = stratified_split_indices(
@@ -162,18 +180,26 @@ def create_datasets(data_dir="data", split_seed=42,
 
 
 def split_manifest(datasets):
-    """Describe each split's paths and image hashes for content-derived identity."""
+    """Hash original image contents with visible progress; paths define split membership."""
     reference = datasets["train"].dataset
-    return {
-        "class_to_idx": reference.class_to_idx,
-        "splits": {
-            name: [[datasets[name].dataset.samples[index][0].relative_to(
-                        datasets[name].dataset.root.parent).as_posix(),
-                    hashlib.sha256(datasets[name].dataset.samples[index][0].read_bytes()).hexdigest()]
-                   for index in datasets[name].indices]
-            for name in ("train", "val", "test")
-        },
-    }
+    total = sum(len(part) for part in datasets.values())
+    print(f"[DATA] Verifying image contents: 0/{total}", flush=True)
+    updated, processed = time.monotonic(), 0
+    splits = {}
+    for name in ("train", "val", "test"):
+        records = []
+        current = datasets[name].dataset
+        for index in datasets[name].indices:
+            path = current.samples[index][0]
+            records.append([path.relative_to(current.root.parent).as_posix(),
+                            hashlib.sha256(path.read_bytes()).hexdigest()])
+            processed += 1
+            if time.monotonic() - updated >= 10:
+                print(f"[DATA] Verifying image contents: {processed}/{total}", flush=True)
+                updated = time.monotonic()
+        splits[name] = records
+    print(f"[DATA] Verified {total} images; split manifest ready", flush=True)
+    return {"class_to_idx": reference.class_to_idx, "splits": splits}
 
 
 def create_dataloaders(data_dir="data", batch_size=128,

@@ -96,6 +96,7 @@ def _download_pretrained(name):
     with tempfile.NamedTemporaryFile(dir=cache, delete=False) as temporary:
         staging = Path(temporary.name)
     try:
+        print(f"[PRETRAINED] Downloading official {name} checkpoint: {source['url']}", flush=True)
         with urllib.request.urlopen(source["url"], timeout=60) as response, staging.open("wb") as target:
             shutil.copyfileobj(response, target, length=1024 * 1024)
         if not file_sha256(staging).startswith(expected):
@@ -110,6 +111,7 @@ def load_pretrained_weights(name, model):
     """Strictly initialize backbone from an official ImageNet-1K checkpoint."""
     if name not in PRETRAINED_SOURCES:
         raise ValueError(f"No pretrained source configured for {name}")
+    print(f"[PRETRAINED] Verifying official {name} weights", flush=True)
     path = _download_pretrained(name)
     # Only hashes of trusted official URLs are accepted before unpickling.
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)

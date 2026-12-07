@@ -1,6 +1,7 @@
 import argparse
 import copy
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -34,7 +35,9 @@ class ExperimentTest(unittest.TestCase):
         self.assertNotEqual(make_run_id(base), make_run_id({**base, "data": {"image_size": 384}}))
         self.assertEqual(make_run_id(base), make_run_id({**base, "environment": {"gpu_memory": 1}}))
 
-    def test_persistent_auto_resume_and_cleanup(self):
+    @patch.dict(os.environ, {"COLAB_RELEASE_TAG": "isolated-test-runtime"})
+    @patch("train.default_drive_root", return_value=None)
+    def test_persistent_auto_resume_and_cleanup(self, _drive_root):
         torch.set_num_threads(2)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -97,6 +100,8 @@ class ExperimentTest(unittest.TestCase):
                 baseline_args.weights_dir = None
                 with patch("train.save_checkpoint", side_effect=capture):
                     train_one(baseline_args)
+                self.assertEqual(len(final_states), 2,
+                                 "Both resumed and independent baseline runs must execute")
                 for key, value in final_states[0]["model_state_dict"].items():
                     torch.testing.assert_close(value, final_states[1]["model_state_dict"][key],
                                                rtol=0, atol=0)
