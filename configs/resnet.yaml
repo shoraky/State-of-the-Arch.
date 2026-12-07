@@ -1,0 +1,5 @@
+architecture: resnet
+input_size: 224
+num_classes: 30
+model_kwargs: {}
+expected_parameters: 23569502
