@@ -12,6 +12,8 @@ __pycache__/
 # Local data and generated artifacts
 data/
 datasets/
+/checkpoints/
+/weights/
 /artifacts/*
 !/artifacts/.gitkeep
 !/artifacts/runs/
@@ -21,7 +23,6 @@ datasets/
 *.pt
 *.pth
 *.ckpt
-!/artifacts/runs/*/best.pt
 
 # Large generated arrays and machine-specific files
 *.npy
@@ -30,3 +31,8 @@ datasets/
 *.log
 .DS_Store
 Thumbs.db
+
+# Atomic staging files also contain model and optimizer tensors.
+*.pt.tmp
+*.pth.tmp
+*.ckpt.tmp

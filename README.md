@@ -1,74 +1,88 @@
-# AID: CNN, Transformer, and SSM Transfer Learning Benchmark
+# State of the Arch: Transfer Learning on AID
 
-This project compares three ImageNet-1K pretrained image classifiers after fine-tuning on the [Aerial Image Dataset (AID)](https://captain-whu.github.io/AID/): [ResNet-50](https://docs.pytorch.org/vision/main/models.html), [non-distilled DeiT-Tiny](https://github.com/facebookresearch/deit/blob/main/README_deit.md), and [Vim-Tiny](https://github.com/hustvl/Vim). The study reports accuracy and GPU efficiency on a single NVIDIA T4. No results are reported before the runs are completed and checked.
+This project compares three ImageNet-1K pretrained image classifiers after fine-tuning for 30-class scene classification on [AID](https://captain-whu.github.io/AID/).
 
-| Model | ImageNet-1K checkpoint | Approximate size |
+| Model | Official pretrained checkpoint | Approximate parameters before replacing the classifier |
 | --- | --- | ---: |
-| ResNet-50 | Torchvision `IMAGENET1K_V1` | 25.6M parameters |
-| DeiT-Tiny | Official non-distilled `deit_tiny_patch16_224` | 5M parameters |
-| Vim-Tiny | Official `midclstok` standard 76.1% checkpoint | 7M parameters |
+| ResNet-18 | Torchvision `ResNet18_Weights.IMAGENET1K_V1` | 11.7M |
+| DeiT-Tiny | Official non-distilled `deit_tiny_patch16_224` | 5.7M |
+| Vim-Tiny | Official standard `midclstok` ImageNet-1K checkpoint | 7.0M |
 
-The models have different sizes and original training recipes. The comparison therefore describes these **specific pretrained backbones**, rather than an architecture-only or parameter-matched ranking. New 30-class heads are initialized for AID; the pretrained backbones are loaded from the cited official weights.
+The study runs all three models on AID at 224x224, 384x384, and 592x592. Model sizes and original pretraining recipes differ, so results compare these specific pretrained backbones rather than parameter-matched architectures. The architecture definitions live in `models/`; the pretrained head is replaced with a 30-class classifier, and all backbone tensors must load from the documented official checkpoint.
 
-Torchvision's older ResNet-50 V1 checkpoint does not store BatchNorm `num_batches_tracked` counters. These bookkeeping counters start at zero; all trainable backbone tensors must load exactly. The loader records this exception in each run.
+## Data and evaluation protocol
 
-## Dataset and protocol
+- **AID:** 10,000 RGB images in 30 classes, originally 600 × 600. A deterministic stratified 70/15/15 train/validation/test split is created with seed 42.
+- Inputs are resized/cropped directly from the original images to the experiment resolution (224x224, 384x384, or 592x592) with ImageNet normalization. The same model input and benchmark settings are used. The split manifest records filenames and content hashes. The test set is used only for final evaluation after validation-based checkpoint selection.
 
-AID contains 10,000 RGB aerial images, 30 scene classes, and 600 × 600 source images. This repository makes one deterministic, stratified **70% train / 15% validation / 15% test** split with seed 42. The original AID publication uses different random split protocols, so its published accuracies are not directly comparable to ours. Training uses the train split, checkpoint selection uses validation Top-1, and final evaluation uses the held-out test split. The split manifest and fingerprint are recorded with each run.
+Place data under `data/` for local runs:
 
-All three models use 224 × 224 inputs and ImageNet normalization. The shared baseline is 30 epochs, batch size 16, FP32, AdamW at `1e-4` with weight decay `0.01`, two warm-up epochs and cosine decay, and the same train/evaluation transforms. Exact resolved settings and versions are saved in `train.json`. Higher-resolution comparisons require a separately documented protocol and verified positional-embedding adaptation for DeiT and Vim; the AID source resolution is not the model input resolution.
+```text
+data/AID/<class>/*
+```
 
-## Setup
+AID is downloaded and checksum-verified by the dataset script, or can be placed manually in the layout above. The data stays out of Git.
 
-For a Linux x86_64 NVIDIA T4 runtime with Python 3.10–3.13, install the pinned CUDA environment:
+```bash
+python dataset.py --dataset aid --data-dir data --split-seed 42
+```
+
+## Runtime setup
+
+For a Linux x86_64 NVIDIA T4 runtime, install the pinned stack:
 
 ```bash
 python setup.py
 ```
 
-`setup.py` installs PyTorch 2.10.0, Torchvision 0.25.0, CUDA 13.0, the matching `mamba-ssm` wheel, and the packages in [requirements.txt](requirements.txt). CPU development can start with `python -m pip install -r requirements.txt`. The installed runtime versions are recorded in the run metadata. The Vim CUDA path must be checked on the target T4 before full training.
+This installs the configured PyTorch/Torchvision/CUDA and Vim selective-scan dependencies. It does not guarantee compatibility with other GPUs or runtimes; the Colab notebook and project tests run a T4/Vim compatibility check before training. CPU development can use `python -m pip install -r requirements.txt`.
 
-Download and split AID:
+## Training and outputs
 
-```bash
-python dataset.py --data-dir data --split-seed 42
-```
-
-The script fetches a checksum-verified [AID rehost](https://huggingface.co/datasets/isaaccorley/aid); the [authors' page](https://captain-whu.github.io/AID/) also provides OneDrive/Baidu downloads. It extracts to `data/AID/` and writes a split manifest there. A manually downloaded copy may be placed in `data/AID/<class>/*`, then used with `download: false` in the training config. AID images are not committed to Git.
-
-## Run one model
+Run one model on AID:
 
 ```bash
-python train.py --model resnet --seed 42 --data-dir data
-python train.py --model deit --seed 42 --data-dir data
-python train.py --model vim --seed 42 --data-dir data
+python train.py --model resnet --dataset aid --resolution 224 --seed 42 --data-dir data
+python train.py --model deit --dataset aid --resolution 384 --seed 42 --data-dir data
+python train.py --model vim --dataset aid --resolution 592 --seed 42 --data-dir data
 ```
 
-Each invocation creates `artifacts/runs/<run_id>/train.json` and the validation-selected `best.pt`. Published weights use Git LFS, so install Git LFS before cloning or pulling checkpoints. It saves a temporary `last.pt` outside the repository for `--resume`, and deletes that temporary file after successful training. A full runtime reset can remove recovery state. The [Colab notebook](notebooks/train.ipynb) runs the same commands one model per cell and can publish completed run artifacts to the repository when given a `GITHUB_TOKEN` Colab secret with Contents write permission.
-
-Evaluate and benchmark a selected run:
+`resnet` now means the local ResNet-18 implementation. Each run writes `train.json` and its validation-selected `best.pt` under `artifacts/runs/<run_id>/`. Evaluation and T4 benchmarking write `evaluation.json` and `benchmark.json` to that same run directory:
 
 ```bash
 python evaluate.py --checkpoint artifacts/runs/<run_id>/best.pt --data-dir data
 python benchmark.py --checkpoint artifacts/runs/<run_id>/best.pt
-```
-
-`evaluation.json` records held-out test loss, Top-1, Top-5, and macro precision/recall/F1. `benchmark.json` records T4 FP16 latency, throughput, peak inference memory, parameter count, and raw timing samples. Use the same benchmark config and an idle GPU for all models. Benchmark timing starts with a GPU-resident input and ends with GPU-resident logits; disk I/O, preprocessing, and device transfers are outside the timed region.
-
-After all intended runs are complete:
-
-```bash
 python analysis.py
 ```
 
-The analysis reads stored run records and writes a combined table, JSON report, and comparison plot under `artifacts/analysis/`. Missing, failed, or incompatible runs must be identified rather than silently omitted. Run CPU checks with `python -m unittest discover -s tests -v`; full T4 training and benchmarking require the target runtime.
+Local recovery checkpoints default to `artifacts/runs/<run_id>/last.pt`, alongside the corresponding run. Rerunning the same command automatically restores a compatible checkpoint; `--resume` additionally requires one to exist. Every initial state and completed epoch is saved atomically, including model, optimizer, scheduler, AMP scaler, CPU/CUDA/Python/NumPy and loader RNG states, history, and the selected best model. An interrupted epoch is replayed from its start. Recovery is deleted only after the selected final weight is saved and checksum-verified. Runtime versions must match for resume; environment provenance is retained across sessions. Optional `--checkpoints-dir` and `--weights-dir` override storage roots. All weights, recovery files, and tensor staging files are ignored by Git.
 
-## Sources and limitations
+Run IDs include model, dataset, resolution, seed, and a configuration/source fingerprint, for example `vim_aid_r592_seed42_<hash>`. Training data paths and available GPU memory do not change experiment identity. Changed code, pretrained sources, splits, or training settings create independent runs. Existing completed runs are verified and reused; they are never overwritten.
 
-- AID: [Xia et al., IEEE TGRS 2017](https://captain-whu.github.io/AID/).
-- ResNet weights: [Torchvision model documentation](https://docs.pytorch.org/vision/main/models.html).
-- DeiT weights: [official DeiT repository](https://github.com/facebookresearch/deit/blob/main/README_deit.md).
-- Vim weights and architecture: [official Vim repository](https://github.com/hustvl/Vim).
-- Related evaluation study reviewed for reporting ideas: [CNN vs Transformer vs SSM Image Classifiers](https://github.com/mondrita/CNN-vs-Transformer-vs-SSM-Image-Classifiers). Its datasets, distilled models, and scores are separate from this benchmark.
+## Colab and Drive
 
-The pretrained checkpoints may have different optimization histories, and one seed cannot establish statistical superiority. AID's split is project-defined and should be reproduced exactly when comparing the three runs. The size difference between ResNet-50 and the Tiny models must be shown alongside accuracy and efficiency.
+Open [the training notebook](notebooks/train.ipynb) on a T4 and run its setup cells. It provides nine independent experiment cells: three models at three resolutions on AID. Store the data in `MyDrive/SOTA/data/`, selected model weights and their run metadata in `MyDrive/SOTA/weights/`, and recovery checkpoints in `MyDrive/SOTA/checkpoints/`. AID is downloaded to Drive when first needed.
+
+The notebook retains self-contained Drive checkpoints across Colab sessions and automatically resumes the matching incomplete run. It deletes them after successful training. It publishes JSON reports only when a `GITHUB_TOKEN` with repository Contents write access is configured. Model weights and temporary checkpoints are never pushed to GitHub.
+
+## Artifacts and reproducibility
+
+Each `train.json` records the resolved settings, dataset split fingerprint/counts, checkpoint provenance and hash, exact code revision, software/GPU environment, per-epoch metrics, timing and failures. `evaluation.json` contains held-out test Top-1/Top-5 and macro precision/recall/F1. `benchmark.json` records T4 forward latency, throughput and memory under the common benchmark config. `analysis.py` aggregates JSON reports without requiring weight downloads, grouping run artifacts by dataset and resolution and reports missing or incompatible model runs.
+
+Run CPU checks with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Full Vim validation and official comparison benchmarking require the target T4 runtime.
+
+## Resolution initialization and Vim kernels
+
+Every resolution starts from the original 224-pixel ImageNet-1K checkpoint, not from another fine-tuned experiment. DeiT and Vim patch positional embeddings are interpolated from the original 14x14 grid with bicubic interpolation (`align_corners=False`). The CLS positional vector is excluded from interpolation and reinserted at index 0 for DeiT and `patch_count // 2` for Vim. The 592-pixel patch grid is 37x37; its Vim CLS index is 684. ResNet requires no positional interpolation. AID files are opened at their original resolution for each transform; there is no resized 224-pixel intermediate dataset.
+
+CUDA Vim uses the official BiMamba-v2 no-output-projection fused inner functions in both directions, CUDA depthwise causal convolution, sequence-contiguous projection layouts, and Triton fused residual Add + RMSNorm with FP32 residuals. Backbone parameter names and shapes are preserved. The locally adapted autograd function comes from [Vim revision dd0358a](https://github.com/hustvl/Vim/blob/dd0358ad1e42701f22afbefa0717cc8825cf9f45/mamba-1p1p1/mamba_ssm/ops/selective_scan_interface.py); its adaptations use current AMP decorators and causal-conv1d wrapper APIs. CPU uses a differentiable reference implementation.
+
+The pinned T4 stack additionally installs the matching official `causal-conv1d==1.7.0` wheel. `setup.py` runs CUDA forward/backward parity checks and pretrained Vim tests at all three resolutions, including FP16 inference. The Colab setup repeats these checks when reusing an installed stack. CPU test success does not establish T4 kernel compatibility: CUDA checks must pass on the actual runtime. No GPU timing or speedup is claimed before measuring it.
+
+Keep the shared training budget, batch size/accumulation, precision, optimizer, transforms and split seed identical for compared experiments. Higher resolution increases memory use; there is no automatic model-specific batch or precision fallback. Benchmark uses the saved resolution and the same fixed GPU-resident input-to-logits boundary, precision, warm-up count and repetitions for every experiment.
