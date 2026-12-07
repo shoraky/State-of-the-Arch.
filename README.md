@@ -61,7 +61,7 @@ Run IDs include model, dataset, resolution, seed, and a configuration/source fin
 
 ## Colab and Drive
 
-Open [the training notebook](notebooks/train.ipynb) on a T4 and run its setup cells. It provides nine independent experiment cells: three models at three resolutions on AID. Store the data in `MyDrive/SOTA/data/`, selected model weights and their run metadata in `MyDrive/SOTA/weights/`, and recovery checkpoints in `MyDrive/SOTA/checkpoints/`. AID is downloaded to Drive when first needed.
+Open [the training notebook](notebooks/train.ipynb) on a T4 and run its setup cells. It provides nine independent experiment cells: three models at three resolutions on AID. Download original AID images to the runtime at `/content/data/` for local reads; store selected model weights and their run metadata in `MyDrive/SOTA/weights/`, and recovery checkpoints in `MyDrive/SOTA/checkpoints/`. AID is downloaded once per runtime without resizing the original files.
 
 The notebook retains self-contained Drive checkpoints across Colab sessions and automatically resumes the matching incomplete run. It deletes them after successful training. It publishes JSON reports only when a `GITHUB_TOKEN` with repository Contents write access is configured. Model weights and temporary checkpoints are never pushed to GitHub.
 
@@ -86,3 +86,9 @@ CUDA Vim uses the official BiMamba-v2 no-output-projection fused inner functions
 The pinned T4 stack additionally installs the matching official `causal-conv1d==1.7.0` wheel. `setup.py` runs CUDA forward/backward parity checks and pretrained Vim tests at all three resolutions, including FP16 inference. The Colab setup repeats these checks when reusing an installed stack. CPU test success does not establish T4 kernel compatibility: CUDA checks must pass on the actual runtime. No GPU timing or speedup is claimed before measuring it.
 
 Keep the shared training budget, batch size/accumulation, precision, optimizer, transforms and split seed identical for compared experiments. Higher resolution increases memory use; there is no automatic model-specific batch or precision fallback. Benchmark uses the saved resolution and the same fixed GPU-resident input-to-logits boundary, precision, warm-up count and repetitions for every experiment.
+
+Colab setup must complete before training cells can run. Preparation logs show downloading, extraction, image verification, pretrained initialization and checkpoint saving, with a heartbeat for long commands. Separate accounts can run different experiments concurrently: each account stores weights and recovery on its own Drive. Use the same source revision and configuration; JSON publishing needs repository write access for each account.
+
+The observed Tesla T4 setup run passed the fused BiMamba forward/backward parity, fused Add + RMSNorm, and pretrained Vim tests at 224/384/592 (FP32 training forward/backward and FP16 inference) on Python 3.13.16, PyTorch 2.10.0+cu130, CUDA 13.0, mamba-ssm 2.3.2.post1 and causal-conv1d 1.7.0. This validates those kernel checks on that runtime; it does not constitute completed training runs or measured throughput.
+
+The notebook groups three independent resolution cells under each model heading. Training uses one dynamic tqdm bar per epoch, including training and validation batches and final metrics; subprocess output preserves carriage returns.
