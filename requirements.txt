@@ -6,3 +6,4 @@ PyYAML
 numpy
 matplotlib
 einops
+tqdm

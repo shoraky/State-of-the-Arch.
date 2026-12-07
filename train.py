@@ -20,6 +20,7 @@ import yaml
 from PIL import __version__ as pillow_version
 from torch.nn import functional as F
 from torchvision import transforms
+from tqdm import tqdm
 
 from dataset import create_dataloaders, split_manifest
 from utils import (MODELS, ROOT, PRETRAINED_SOURCES, build_model, digest, file_sha256, load_model_spec,
@@ -88,7 +89,6 @@ def run_epoch(model, loader, device, precision, optimizer=None, scaler=None,
     if training:
         optimizer.zero_grad(set_to_none=True)
     total_loss = top1 = top5 = samples = 0
-    next_update = time.monotonic() + 30
     context = torch.enable_grad() if training else torch.inference_mode()
     with context:
         for index, (images, targets) in enumerate(loader):
@@ -121,10 +121,12 @@ def run_epoch(model, loader, device, precision, optimizer=None, scaler=None,
             top1 += (top[:, 0] == targets).sum().item()
             top5 += (top == targets[:, None]).any(dim=1).sum().item()
             samples += count
-            if progress and index + 1 < len(loader) and time.monotonic() >= next_update:
-                print(f"{progress} batch {index + 1}/{len(loader)} "
-                      f"({100 * (index + 1) / len(loader):.0f}%)", flush=True)
-                next_update = time.monotonic() + 30
+            if progress is not None:
+                phase = "train" if training else "val"
+                progress.set_postfix_str(
+                    f"{phase} loss={total_loss / samples:.4f} top1={100 * top1 / samples:.2f}%",
+                    refresh=False)
+                progress.update(1)
     return {"loss": total_loss / samples, "top1": 100 * top1 / samples,
             "top5": 100 * top5 / samples, "samples": samples}
 
@@ -153,6 +155,8 @@ def package_version(name):
 def train_one(args):
     if args.seed < 0:
         raise ValueError("seed must be nonnegative")
+    print(f"[PREPARE] model={args.model} resolution={args.resolution or 'config'} "
+          f"seed={args.seed}", flush=True)
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     settings = dict(config["training"])
     validate_config({**config, "training": settings})
@@ -186,6 +190,7 @@ def train_one(args):
     classes = loaders["train"].dataset.dataset.classes
     model_kwargs["num_classes"] = len(classes)
     expected_parameters = expected_parameter_count(args.model, len(classes), image_size)
+    print(f"[PREPARE] Building {args.model} at {image_size} on {device}", flush=True)
     model = build_model(args.model, model_kwargs).to(device)
     parameters = parameter_count(model)
     if expected_parameters is not None and parameters != expected_parameters:
@@ -262,6 +267,7 @@ def train_one(args):
                 last_path.unlink(missing_ok=True)
                 save_json(record_path, existing)
                 return {"run_id": run_id, "status": "completed", "checkpoint_best": str(best_path)}
+    print(f"[PREPARE] Run {run_id}; checking recovery state", flush=True)
     state = torch.load(last_path, map_location="cpu", weights_only=True) if last_path.is_file() else None
     if state is None and (best_path.exists() or existing_progress):
         raise RuntimeError("Incomplete run has selected weights but no recovery state; files were preserved")
@@ -343,7 +349,9 @@ def train_one(args):
 
     # Initial state also permits recovery from an interruption in the first epoch.
     if state is None:
+        print(f"[PREPARE] Saving initial recovery checkpoint: {last_path}", flush=True)
         recovery()
+        print("[PREPARE] Initial checkpoint saved; beginning training", flush=True)
 
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
@@ -357,48 +365,50 @@ def train_one(args):
             if device.type == "cuda":
                 torch.cuda.synchronize()
             start = time.perf_counter()
-            train_metrics = run_epoch(model, loaders["train"], device,
-                                      settings["precision"], optimizer, scaler,
-                                      settings["accumulation_steps"],
-                                      settings["grad_clip_norm"],
-                                      progress=f"{run_id} epoch {epoch + 1}/{settings['epochs']} train")
-            dev_metrics = run_epoch(model, loaders["val"], device,
-                                    settings["precision"],
-                                    progress=f"{run_id} epoch {epoch + 1}/{settings['epochs']} val")
-            if device.type == "cuda":
-                torch.cuda.synchronize()
-            epoch_seconds = time.perf_counter() - start
-            elapsed += epoch_seconds
-            history.append({"epoch": epoch + 1, "learning_rate": lr,
-                            "train_loss": train_metrics["loss"],
-                            "train_top1": train_metrics["top1"],
-                            "train_top5": train_metrics["top5"],
-                            "dev_loss": dev_metrics["loss"],
-                            "dev_top1": dev_metrics["top1"],
-                            "dev_top5": dev_metrics["top5"],
-                            "epoch_seconds": epoch_seconds})
-            if dev_metrics["top1"] > best_top1:
-                best_top1, best_epoch = dev_metrics["top1"], epoch + 1
-                save_checkpoint(best_path, {
-                    "model_state_dict": model.state_dict(), "resolved": resolved,
-                    "run_id": run_id, "epoch": best_epoch,
-                    "dev_top1": best_top1})
+            with tqdm(total=len(loaders["train"]) + len(loaders["val"]),
+                      desc=f"{args.model} {image_size} | Epoch {epoch + 1}/{settings['epochs']}",
+                      unit="batch", dynamic_ncols=True, mininterval=0.5,
+                      leave=True, ascii=True) as epoch_progress:
+                train_metrics = run_epoch(model, loaders["train"], device,
+                                          settings["precision"], optimizer, scaler,
+                                          settings["accumulation_steps"],
+                                          settings["grad_clip_norm"],
+                                          progress=epoch_progress)
+                dev_metrics = run_epoch(model, loaders["val"], device,
+                                        settings["precision"],
+                                        progress=epoch_progress)
+                if device.type == "cuda":
+                    torch.cuda.synchronize()
+                epoch_seconds = time.perf_counter() - start
+                elapsed += epoch_seconds
+                history.append({"epoch": epoch + 1, "learning_rate": lr,
+                                "train_loss": train_metrics["loss"],
+                                "train_top1": train_metrics["top1"],
+                                "train_top5": train_metrics["top5"],
+                                "dev_loss": dev_metrics["loss"],
+                                "dev_top1": dev_metrics["top1"],
+                                "dev_top5": dev_metrics["top5"],
+                                "epoch_seconds": epoch_seconds})
+                if dev_metrics["top1"] > best_top1:
+                    best_top1, best_epoch = dev_metrics["top1"], epoch + 1
+                    save_checkpoint(best_path, {
+                        "model_state_dict": model.state_dict(), "resolved": resolved,
+                        "run_id": run_id, "epoch": best_epoch,
+                        "dev_top1": best_top1})
+                    if weights_dir is not None:
+                        atomic_copy(best_path, weights_dir / "best.pt")
+                scheduler.step()
+                start_epoch = epoch + 1
+                record.update(history=history, best_epoch=best_epoch,
+                              best_dev_top1=best_top1, training_seconds=elapsed)
+                recovery()
+                save_json(record_path, record)
                 if weights_dir is not None:
-                    atomic_copy(best_path, weights_dir / "best.pt")
-            scheduler.step()
-            start_epoch = epoch + 1
-            record.update(history=history, best_epoch=best_epoch,
-                          best_dev_top1=best_top1, training_seconds=elapsed)
-            recovery()
-            save_json(record_path, record)
-            if weights_dir is not None:
-                save_json(weights_dir / "train.json", record)
-            print(f"{run_id} epoch {epoch + 1}/{settings['epochs']} done "
-                  f"train_loss={train_metrics['loss']:.4f} "
-                  f"train_top1={train_metrics['top1']:.2f}% "
-                  f"dev_loss={dev_metrics['loss']:.4f} "
-                  f"dev_top1={dev_metrics['top1']:.2f}% "
-                  f"best={best_top1:.2f}% time={epoch_seconds:.0f}s", flush=True)
+                    save_json(weights_dir / "train.json", record)
+                epoch_progress.set_postfix_str(
+                    f"train={train_metrics['loss']:.4f}/{train_metrics['top1']:.2f}% "
+                    f"val={dev_metrics['loss']:.4f}/{dev_metrics['top1']:.2f}% "
+                    f"best={best_top1:.2f}% time={epoch_seconds:.0f}s", refresh=False)
         summary = {"run_id": run_id, "status": "completed",
                    "best_epoch": best_epoch, "best_dev_top1": best_top1,
                    "training_seconds": elapsed,
