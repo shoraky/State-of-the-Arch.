@@ -1,9 +1,9 @@
-# Shared fine-tuning protocol for ImageNet-1K pretrained ResNet-50, DeiT-Tiny, and Vim-Tiny.
+# Shared fine-tuning protocol for ImageNet-1K pretrained ResNet-18, DeiT-Tiny, and Vim-Tiny.
 data:
   data_dir: data
   download: true
   split_seed: 42
-  image_size: 224
+  image_size: 224  # CLI --resolution accepts 224, 384, 592; each initializes from ImageNet.
   num_workers: 2
   normalization:
     mean: [0.485, 0.456, 0.406]

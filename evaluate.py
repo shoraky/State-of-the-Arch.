@@ -1,4 +1,4 @@
-"""Evaluate one selected checkpoint on AID's held-out test split."""
+"""Evaluate one selected checkpoint on its held-out dataset test split."""
 
 import argparse
 import json
@@ -52,7 +52,8 @@ def evaluate_one(args):
     try:
         datasets = create_datasets(data_dir=data_dir, split_seed=data["split_seed"],
                                    eval_transform=make_eval_transform(data),
-                                   download=data["download"])
+                                   download=data["download"],
+                                   dataset=resolved.get("dataset", "aid"))
         if digest(split_manifest(datasets)) != resolved["split_hash"]:
             raise ValueError("Dataset class mapping or split differs from training")
         loader = DataLoader(datasets["test"], batch_size=batch_size, shuffle=False,
@@ -95,6 +96,7 @@ def evaluate_one(args):
         result = {"run_id": run_id,
                   "status": "completed",
                   "model": resolved["model"],
+                  "dataset": resolved.get("dataset", "aid"),
                   "seed": resolved["seed"], "split": "test",
                   "split_hash": resolved["split_hash"],
                   "data_dir": str(Path(data_dir).expanduser().resolve()),

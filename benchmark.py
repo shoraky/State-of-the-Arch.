@@ -1,4 +1,4 @@
-"""Benchmark one AID fine-tuned checkpoint on a single NVIDIA T4 GPU."""
+"""Benchmark one fine-tuned checkpoint on a single NVIDIA T4 GPU."""
 
 import argparse
 import json
@@ -144,6 +144,7 @@ def benchmark_one(args):
         latency = next(batch for batch in batches if batch["batch_size"] == 1)
         result = {"run_id": run_id, "status": "completed",
                   "model": resolved["model"],
+                  "dataset": resolved.get("dataset", "aid"),
                   "seed": resolved["seed"], "checkpoint": "best.pt",
                   "checkpoint_epoch": checkpoint["epoch"],
                   "parameter_count": resolved["parameter_count"],
@@ -151,6 +152,7 @@ def benchmark_one(args):
                   "warmup_iterations": config["warmup_iterations"],
                   "repetitions": config["repetitions"],
                   "input_seed": config["input_seed"],
+                  "resolution": image_size,
                   "input_shape": [3, image_size, image_size],
                   "input_source": "fixed_seed_random_rgb_with_saved_normalization",
                   "measurement_boundary": "GPU_resident_input_to_GPU_resident_logits",

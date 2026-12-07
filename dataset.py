@@ -1,4 +1,4 @@
-"""AID download and reproducible stratified 70/15/15 data loaders."""
+"""AID image-folder datasets with reproducible stratified splits."""
 
 import argparse
 import hashlib
@@ -22,6 +22,7 @@ from torchvision.transforms import ToTensor
 DATA_URL = "https://huggingface.co/datasets/isaaccorley/aid/resolve/main/AID.zip"
 DATA_SHA256 = "79345ef1766e85f7b92cf556c809c4f32ff24228ae71aadf96780f74f48c26a4"
 DATA_DIRNAME = "AID"
+DATASETS = {"aid": "AID"}
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
@@ -74,8 +75,8 @@ def download_aid(data_dir="data", url=DATA_URL, sha256=DATA_SHA256):
     return target
 
 
-class AID(Dataset):
-    """AID class-folder images with a deterministic alphabetical label mapping."""
+class ImageFolderDataset(Dataset):
+    """Class-folder images with a deterministic alphabetical label mapping."""
 
     def __init__(self, root, transform=None):
         self.root = Path(root)
@@ -88,7 +89,7 @@ class AID(Dataset):
             images = sorted(path for path in (self.root / name).iterdir()
                             if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES)
             if not images:
-                raise RuntimeError(f"AID class {name!r} has no images")
+                raise RuntimeError(f"Class {name!r} has no images")
             self.samples.extend((path, label) for path in images)
         self.targets = [label for _, label in self.samples]
 
@@ -100,6 +101,10 @@ class AID(Dataset):
         with Image.open(path) as image:
             image = image.convert("RGB")
         return self.transform(image), label
+
+
+# Backward-compatible name used by the AID dataset tests and earlier scripts.
+AID = ImageFolderDataset
 
 
 def _stratified_counts(by_class, ratio, total):
@@ -114,7 +119,7 @@ def _stratified_counts(by_class, ratio, total):
 
 
 def stratified_split_indices(targets, seed=42):
-    """Return disjoint train/val/test indices with exact rounded 70/15/15 totals."""
+    """Return disjoint, class-stratified 70/15/15 indices."""
     if not targets:
         raise ValueError("AID has no samples")
     by_class = defaultdict(list)
@@ -139,8 +144,11 @@ def stratified_split_indices(targets, seed=42):
 
 
 def create_datasets(data_dir="data", split_seed=42,
-                    train_transform=None, eval_transform=None, download=True):
-    """Return train, validation, and held-out test subsets of the same AID files."""
+                    train_transform=None, eval_transform=None, download=True,
+                    dataset="aid"):
+    """Return the fixed train, validation, and test subsets of AID."""
+    if dataset != "aid":
+        raise ValueError("Only the AID dataset is supported")
     root = download_aid(data_dir) if download else Path(data_dir).expanduser() / DATA_DIRNAME
     train_data = AID(root, train_transform)
     eval_data = AID(root, eval_transform)
@@ -159,8 +167,9 @@ def split_manifest(datasets):
     return {
         "class_to_idx": reference.class_to_idx,
         "splits": {
-            name: [[reference.samples[index][0].relative_to(reference.root).as_posix(),
-                    hashlib.sha256(reference.samples[index][0].read_bytes()).hexdigest()]
+            name: [[datasets[name].dataset.samples[index][0].relative_to(
+                        datasets[name].dataset.root.parent).as_posix(),
+                    hashlib.sha256(datasets[name].dataset.samples[index][0].read_bytes()).hexdigest()]
                    for index in datasets[name].indices]
             for name in ("train", "val", "test")
         },
@@ -169,12 +178,13 @@ def split_manifest(datasets):
 
 def create_dataloaders(data_dir="data", batch_size=128,
                        split_seed=42, num_workers=2, train_transform=None,
-                       eval_transform=None, download=True, shuffle_seed=None):
+                       eval_transform=None, download=True, shuffle_seed=None,
+                       dataset="aid"):
     """Build loaders with shuffled training and deterministic evaluation order."""
     if batch_size < 1 or num_workers < 0:
         raise ValueError("batch_size must be positive and num_workers nonnegative")
     datasets = create_datasets(data_dir, split_seed, train_transform,
-                               eval_transform, download)
+                               eval_transform, download, dataset)
     generator = torch.Generator().manual_seed(
         split_seed if shuffle_seed is None else shuffle_seed)
     return {
@@ -186,12 +196,14 @@ def create_dataloaders(data_dir="data", batch_size=128,
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Download AID and save the fixed 70/15/15 split")
+    parser = argparse.ArgumentParser(description="Prepare a dataset and save its split manifest")
     parser.add_argument("--data-dir", default="data")
+    parser.add_argument("--dataset", choices=tuple(DATASETS), default="aid")
     parser.add_argument("--split-seed", type=int, default=42)
     args = parser.parse_args()
-    datasets = create_datasets(args.data_dir, args.split_seed)
-    root = Path(args.data_dir).expanduser() / DATA_DIRNAME
+    datasets = create_datasets(args.data_dir, args.split_seed,
+                               download=args.dataset == "aid", dataset=args.dataset)
+    root = Path(args.data_dir).expanduser() / DATASETS[args.dataset]
     manifest = {"split_seed": args.split_seed, **split_manifest(datasets)}
     manifest_path = root / f"split_seed{args.split_seed}.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

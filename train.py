@@ -1,4 +1,4 @@
-"""Fine-tune one ImageNet-pretrained model and select its checkpoint on AID validation."""
+"""Fine-tune an independently initialized dataset/model/resolution/seed experiment."""
 
 import argparse
 import hashlib
@@ -7,7 +7,6 @@ import math
 import platform
 import random
 import subprocess
-import tempfile
 import time
 import traceback
 from contextlib import nullcontext
@@ -24,7 +23,7 @@ from torchvision import transforms
 
 from dataset import create_dataloaders, split_manifest
 from utils import (MODELS, ROOT, PRETRAINED_SOURCES, build_model, digest, file_sha256, load_model_spec,
-                   load_pretrained_weights, make_eval_transform, make_run_id, parameter_count,
+                   atomic_copy, default_drive_root, experiment_identity, RESOLUTIONS, expected_parameter_count, load_pretrained_weights, make_eval_transform, make_run_id, parameter_count,
                    save_checkpoint, save_json)
 
 
@@ -157,8 +156,10 @@ def train_one(args):
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     settings = dict(config["training"])
     validate_config({**config, "training": settings})
-    model_kwargs, expected_parameters, image_size = load_model_spec(args.model)
     data = dict(config["data"])
+    image_size = args.resolution or data["image_size"]
+    model_kwargs, _, image_size = load_model_spec(args.model, image_size)
+    data["image_size"] = image_size
     if data["image_size"] != image_size:
         raise ValueError(f"data.image_size must match {args.model} input_size ({image_size})")
     if args.data_dir is not None:
@@ -178,8 +179,13 @@ def train_one(args):
         split_seed=data["split_seed"],
         num_workers=data["num_workers"], train_transform=train_transform,
         eval_transform=eval_transform, download=data["download"],
-        shuffle_seed=args.seed)
+        shuffle_seed=args.seed, dataset=args.dataset)
     split = split_manifest({name: loaders[name].dataset for name in ("train", "val", "test")})
+    split_counts = {name: len(loaders[name].dataset)
+                    for name in ("train", "val", "test")}
+    classes = loaders["train"].dataset.dataset.classes
+    model_kwargs["num_classes"] = len(classes)
+    expected_parameters = expected_parameter_count(args.model, len(classes), image_size)
     model = build_model(args.model, model_kwargs).to(device)
     parameters = parameter_count(model)
     if expected_parameters is not None and parameters != expected_parameters:
@@ -190,21 +196,32 @@ def train_one(args):
             text=True, check=False).stdout.strip() or None
     except FileNotFoundError:
         git_revision = None
-    resolved = {"model": args.model,
+    resolved = {"model": args.model, "dataset": args.dataset,
                 "seed": args.seed, "model_kwargs": model_kwargs,
                 "data": data, "training": settings, "parameter_count": parameters,
                 "effective_batch_size": (settings["batch_size"] *
                                          settings["accumulation_steps"]),
-                "split_hash": digest(split), "source_hash": source_hash(args.model),
+                "split_hash": digest(split), "split_counts": split_counts,
+                "source_hash": source_hash(args.model),
                 "pretrained": PRETRAINED_SOURCES[args.model],
                 "git_revision": git_revision,
-                "environment": {"python": platform.python_version(),
+                "implementation": ({"source": "https://github.com/hustvl/Vim",
+                                    "revision": "dd0358ad1e42701f22afbefa0717cc8825cf9f45",
+                                    "cuda_path": "official_BiMamba_v2_no_out_proj_fused_add_rmsnorm",
+                                    "adaptations": ["modern_AMP", "causal_conv1d_cpp_wrappers"]}
+                                   if args.model == "vim" else {"definition": "local"}),
+                "environment": {"platform": platform.platform(),
+                                "python": platform.python_version(),
                                 "torch": str(torch.__version__),
                                 "torchvision": str(torchvision.__version__),
                                 "numpy": np.__version__,
                                 "pillow": pillow_version,
                                 "pyyaml": yaml.__version__,
                                 "mamba_ssm": package_version("mamba-ssm"),
+                                "causal_conv1d": package_version("causal-conv1d"),
+                                "triton": package_version("triton"),
+                                "einops": package_version("einops"),
+                                "cudnn": torch.backends.cudnn.version(),
                                 "cuda_runtime": torch.version.cuda,
                                 "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None,
                                 "gpu_capability": (torch.cuda.get_device_capability(0)
@@ -212,34 +229,69 @@ def train_one(args):
                                 "gpu_memory_bytes": (torch.cuda.get_device_properties(0).total_memory
                                                      if device.type == "cuda" else None)}}
     run_id = make_run_id(resolved)
-    artifacts_root = Path(args.artifacts_dir).resolve()
-    checkpoints_root = Path(args.checkpoints_dir).resolve()
-    if (checkpoints_root.is_relative_to(ROOT.resolve()) or
-            checkpoints_root.is_relative_to(artifacts_root)):
-        raise ValueError("checkpoints_dir must be outside the repository and artifacts_dir")
+    artifacts_root = Path(args.artifacts_dir).expanduser().resolve()
     result_dir = artifacts_root / "runs" / run_id
-    best_path = result_dir / "best.pt"
-    last_path = checkpoints_root / run_id / "last.pt"
-    record_path = result_dir / "train.json"
-    if args.resume:
-        if not last_path.is_file() or not record_path.is_file() or not best_path.is_file():
-            raise FileNotFoundError(f"Cannot resume without {last_path}, {record_path}, and {best_path}")
-        if json.loads(record_path.read_text(encoding="utf-8"))["status"] == "completed":
-            raise RuntimeError(f"Run already completed: {run_id}")
-    elif result_dir.exists() or last_path.exists():
-        raise FileExistsError(f"Run already exists: {run_id}; use --resume if incomplete")
-    pretrained_checkpoint = (load_pretrained_weights(args.model, model)
-                             if not args.resume else None)
+    best_path, record_path = result_dir / "best.pt", result_dir / "train.json"
+    drive_root = default_drive_root()
+    weights_root = args.weights_dir or (drive_root / "weights" if drive_root else None)
+    weights_dir = Path(weights_root).expanduser().resolve() / run_id if weights_root else None
+    recovery_root = args.checkpoints_dir or (drive_root / "checkpoints" if drive_root else None)
+    last_path = ((Path(recovery_root).expanduser().resolve() / run_id / "last.pt")
+                 if recovery_root else result_dir / "last.pt")
+    if last_path == best_path or (weights_dir and weights_dir / "best.pt" == last_path):
+        raise ValueError("Recovery and final weights must have different paths")
+    if weights_dir:
+        weights_dir.mkdir(parents=True, exist_ok=True)
+    existing_progress = False
+    for source in (record_path, weights_dir / "train.json" if weights_dir else record_path):
+        if source.is_file():
+            existing = json.loads(source.read_text(encoding="utf-8"))
+            if experiment_identity(existing["resolved"]) != experiment_identity(resolved):
+                raise ValueError("Run identity collision")
+            existing_progress = existing_progress or bool(existing.get("history"))
+            if existing.get("status") == "completed":
+                if not best_path.is_file() and weights_dir:
+                    atomic_copy(weights_dir / "best.pt", best_path)
+                if not best_path.is_file() or file_sha256(best_path) != existing["checkpoint_sha256"]:
+                    raise RuntimeError("Completed run's final weights are missing or corrupted")
+                if weights_dir:
+                    persistent_best = weights_dir / "best.pt"
+                    if not persistent_best.is_file() or file_sha256(persistent_best) != existing["checkpoint_sha256"]:
+                        atomic_copy(best_path, persistent_best)
+                    save_json(weights_dir / "train.json", existing)
+                last_path.unlink(missing_ok=True)
+                save_json(record_path, existing)
+                return {"run_id": run_id, "status": "completed", "checkpoint_best": str(best_path)}
+    state = torch.load(last_path, map_location="cpu", weights_only=True) if last_path.is_file() else None
+    if state is None and (best_path.exists() or existing_progress):
+        raise RuntimeError("Incomplete run has selected weights but no recovery state; files were preserved")
+    if args.resume and state is None:
+        raise FileNotFoundError(f"No compatible recovery checkpoint: {last_path}")
+    if state is not None:
+        if experiment_identity(state["resolved"]) != experiment_identity(resolved):
+            raise ValueError("Incompatible recovery checkpoint; saved state was preserved")
+        old_env, new_env = state["resolved"]["environment"], resolved["environment"]
+        for key in ("python", "torch", "torchvision", "numpy", "mamba_ssm", "causal_conv1d", "triton", "cuda_runtime", "gpu"):
+            if old_env[key] != new_env[key]:
+                raise ValueError(f"Resume runtime differs for {key}; restore original versions")
+        resolved = state["resolved"]
+        record = state["record"]
+        record["status"] = "running"
+        record.setdefault("resume_sessions", []).append({"environment": new_env,
+                                                          "from_epoch": state["epoch"]})
+        best = state.get("best_checkpoint")
+        if best is not None:
+            save_checkpoint(best_path, best)
+        else:
+            best_path.unlink(missing_ok=True)
+    else:
+        record = {"run_id": run_id, "status": "running", "resolved": resolved,
+                  "history": [], "checkpoint": "best.pt", "split_manifest": split,
+                  "pretrained_checkpoint": load_pretrained_weights(args.model, model)}
     result_dir.mkdir(parents=True, exist_ok=True)
-    record = {"run_id": run_id, "status": "running", "resolved": resolved,
-              "history": [], "checkpoint": "best.pt"}
-    if pretrained_checkpoint is not None:
-        record["pretrained_checkpoint"] = pretrained_checkpoint
-    elif args.resume:
-        record["pretrained_checkpoint"] = json.loads(
-            record_path.read_text(encoding="utf-8")).get("pretrained_checkpoint")
-    if not args.resume:
-        save_json(record_path, record)
+    save_json(record_path, record)
+    if weights_dir:
+        save_json(weights_dir / "train.json", record)
 
     if settings["optimizer"] == "adamw":
         optimizer = torch.optim.AdamW(model.parameters(), lr=settings["learning_rate"],
@@ -252,14 +304,14 @@ def train_one(args):
     scaler = (scaler_class("cuda", enabled=settings["precision"] == "fp16")
               if scaler_class is not None else
               torch.cuda.amp.GradScaler(enabled=settings["precision"] == "fp16"))
+    scheduler = torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lambda epoch: learning_rate(settings, epoch) / settings["learning_rate"])
     start_epoch, best_top1, best_epoch, history, elapsed = 0, -1.0, 0, [], 0.0
-    if args.resume:
-        state = torch.load(last_path, map_location="cpu", weights_only=True)
-        if state["resolved"] != resolved:
-            raise ValueError("Resume configuration or environment differs from checkpoint")
+    if state is not None:
         model.load_state_dict(state["model_state_dict"])
         optimizer.load_state_dict(state["optimizer_state_dict"])
         scaler.load_state_dict(state["scaler_state_dict"])
+        scheduler.load_state_dict(state["scheduler_state_dict"])
         loaders["train"].generator.set_state(state["loader_rng_state"])
         torch.set_rng_state(state["torch_rng_state"])
         random.setstate(state["python_rng_state"])
@@ -276,6 +328,23 @@ def train_one(args):
                       best_dev_top1=best_top1, training_seconds=elapsed)
         save_json(record_path, record)
 
+    def recovery():
+        best = torch.load(best_path, map_location="cpu", weights_only=True) if best_path.is_file() else None
+        save_checkpoint(last_path, {
+            "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(), "scaler_state_dict": scaler.state_dict(),
+            "torch_rng_state": torch.get_rng_state(),
+            "cuda_rng_state": torch.cuda.get_rng_state_all() if device.type == "cuda" else None,
+            "python_rng_state": random.getstate(), "numpy_rng_state": numpy_rng_state(),
+            "loader_rng_state": loaders["train"].generator.get_state(),
+            "resolved": resolved, "epoch": start_epoch, "best_dev_top1": best_top1,
+            "best_epoch": best_epoch, "history": history, "elapsed_seconds": elapsed,
+            "best_checkpoint": best, "record": record})
+
+    # Initial state also permits recovery from an interruption in the first epoch.
+    if state is None:
+        recovery()
+
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
     print(f"{run_id} start {args.model} seed={args.seed} "
@@ -284,9 +353,7 @@ def train_one(args):
           flush=True)
     try:
         for epoch in range(start_epoch, settings["epochs"]):
-            lr = learning_rate(settings, epoch)
-            for group in optimizer.param_groups:
-                group["lr"] = lr
+            lr = optimizer.param_groups[0]["lr"]
             if device.type == "cuda":
                 torch.cuda.synchronize()
             start = time.perf_counter()
@@ -316,21 +383,16 @@ def train_one(args):
                     "model_state_dict": model.state_dict(), "resolved": resolved,
                     "run_id": run_id, "epoch": best_epoch,
                     "dev_top1": best_top1})
-            save_checkpoint(last_path, {
-                "model_state_dict": model.state_dict(),
-                "optimizer_state_dict": optimizer.state_dict(),
-                "scaler_state_dict": scaler.state_dict(),
-                "torch_rng_state": torch.get_rng_state(),
-                "cuda_rng_state": torch.cuda.get_rng_state_all() if device.type == "cuda" else None,
-                "python_rng_state": random.getstate(),
-                "numpy_rng_state": numpy_rng_state(),
-                "loader_rng_state": loaders["train"].generator.get_state(),
-                "resolved": resolved, "epoch": epoch + 1,
-                "best_dev_top1": best_top1, "best_epoch": best_epoch,
-                "history": history, "elapsed_seconds": elapsed})
+                if weights_dir is not None:
+                    atomic_copy(best_path, weights_dir / "best.pt")
+            scheduler.step()
+            start_epoch = epoch + 1
             record.update(history=history, best_epoch=best_epoch,
                           best_dev_top1=best_top1, training_seconds=elapsed)
+            recovery()
             save_json(record_path, record)
+            if weights_dir is not None:
+                save_json(weights_dir / "train.json", record)
             print(f"{run_id} epoch {epoch + 1}/{settings['epochs']} done "
                   f"train_loss={train_metrics['loss']:.4f} "
                   f"train_top1={train_metrics['top1']:.2f}% "
@@ -345,26 +407,44 @@ def train_one(args):
                        if device.type == "cuda" else None),
                    "checkpoint": "best.pt", "checkpoint_sha256": file_sha256(best_path),
                    "checkpoint_bytes": best_path.stat().st_size}
+        if weights_dir is not None:
+            atomic_copy(best_path, weights_dir / "best.pt")
+        # Read back the selected weights before deleting the only recovery state.
+        verification = torch.load(best_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(verification["model_state_dict"], strict=True)
+        if weights_dir and file_sha256(weights_dir / "best.pt") != summary["checkpoint_sha256"]:
+            raise IOError("Final persistent weight checksum mismatch; recovery retained")
         record.update(summary)
         save_json(record_path, record)
+        if weights_dir is not None:
+            save_json(weights_dir / "train.json", record)
         last_path.unlink(missing_ok=True)
-        return {**summary, "checkpoint_best": str(best_path)}
-    except Exception as error:
+        if last_path.parent != result_dir and not any(last_path.parent.iterdir()):
+            last_path.parent.rmdir()
+        return {**summary, "checkpoint_best": str(best_path),
+                "checkpoint_drive": str(weights_dir / "best.pt") if weights_dir else None}
+    except BaseException as error:
         record.update(status="failed", error=repr(error),
                       traceback=traceback.format_exc())
         save_json(record_path, record)
+        if weights_dir is not None:
+            save_json(weights_dir / "train.json", record)
         raise
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=MODELS, required=True)
+    parser.add_argument("--dataset", choices=("aid",), default="aid")
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--resolution", type=int, choices=RESOLUTIONS, default=None)
     parser.add_argument("--config", default=str(ROOT / "configs" / "train.yaml"))
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--artifacts-dir", default=str(ROOT / "artifacts"))
-    parser.add_argument("--checkpoints-dir", default=str(
-        Path(tempfile.gettempdir()) / "state-of-the-arch-checkpoints"))
+    parser.add_argument("--checkpoints-dir", default=None,
+                        help="Default: persistent Colab Drive or local artifacts run directory")
+    parser.add_argument("--weights-dir", default=None,
+                        help="Optional persistent directory for best.pt and train.json")
     parser.add_argument("--resume", action="store_true")
     print(json.dumps(train_one(parser.parse_args()), indent=2))
 

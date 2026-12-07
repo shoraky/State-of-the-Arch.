@@ -7,10 +7,11 @@ from analysis import analyze
 from utils import file_sha256, make_run_id, save_json
 
 
-def make_run(runs_dir, model, seed=42, split="fixed", data_dir="data"):
-    resolved = {"model": model, "seed": seed, "parameter_count": 100,
+def make_run(runs_dir, model, seed=42, split="fixed", data_dir="data", dataset="aid", resolution=224):
+    resolved = {"model": model, "dataset": dataset, "seed": seed, "parameter_count": 100,
                 "pretrained": {"url": f"official/{model}"}, "split_hash": split,
-                "data": {"image_size": 224, "data_dir": data_dir},
+                "split_counts": {"train": 70, "val": 15, "test": 15},
+                "data": {"image_size": resolution, "data_dir": data_dir},
                 "training": {"epochs": 2}}
     run_id = make_run_id(resolved)
     directory = runs_dir / run_id
@@ -24,7 +25,7 @@ def make_run(runs_dir, model, seed=42, split="fixed", data_dir="data"):
     save_json(directory / "evaluation.json", {
         "run_id": run_id, "status": "completed", "model": model, "seed": seed,
         "parameter_count": 100, "split": "test", "split_hash": split,
-        "samples": 1500, "checkpoint_epoch": 2, "precision": "fp32",
+        "samples": resolved["split_counts"]["test"], "checkpoint_epoch": 2, "precision": "fp32",
         "top1": 68, "top5": 90, "macro_precision": 66,
         "macro_recall": 67, "macro_f1": 65})
     save_json(directory / "benchmark.json", {
@@ -45,16 +46,19 @@ class AnalysisTest(unittest.TestCase):
             runs, output = root / "runs", root / "analysis"
             directories = [make_run(runs, name, data_dir=f"/runtime/{name}/data")
                            for name in ("resnet", "deit", "vim")]
+            directories.extend(make_run(runs, name, resolution=size)
+                               for size in (384, 592)
+                               for name in ("resnet", "deit", "vim"))
             manifest = analyze(runs, output)
             self.assertEqual(manifest["status"], "complete")
-            self.assertEqual(len(json.loads((output / "analysis.json").read_text())["summary"]), 3)
+            self.assertEqual(len(json.loads((output / "analysis.json").read_text())["summary"]), 9)
             evaluation_path = directories[0] / "evaluation.json"
             evaluation = json.loads(evaluation_path.read_text())
             evaluation["split"] = "val"
             save_json(evaluation_path, evaluation)
             manifest = analyze(runs, output)
             self.assertEqual(manifest["status"], "incomplete")
-            self.assertEqual(manifest["comparable_runs"], 2)
+            self.assertEqual(manifest["comparable_runs"], 8)
             self.assertTrue(any(issue["run_id"] == directories[0].name
                                 for issue in manifest["issues"]))
 
