@@ -33,7 +33,9 @@ class TrainTest(unittest.TestCase):
         loader = DataLoader(TensorDataset(torch.randn(7, 4),
                                           torch.randint(0, 3, (7,))), batch_size=3)
         optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
-        scaler = torch.cuda.amp.GradScaler(enabled=False)
+        scaler_class = getattr(torch.amp, "GradScaler", None)
+        scaler = (scaler_class("cuda", enabled=False) if scaler_class is not None
+                  else torch.cuda.amp.GradScaler(enabled=False))
         metrics = run_epoch(model, loader, torch.device("cpu"), "fp32",
                             optimizer, scaler, accumulation_steps=2)
         self.assertEqual(metrics["samples"], 7)
