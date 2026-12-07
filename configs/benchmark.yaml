@@ -1,0 +1,6 @@
+# Common T4 inference measurement settings.
+precision: fp16
+batch_sizes: [1, 32]
+warmup_iterations: 20
+repetitions: 100
+input_seed: 0

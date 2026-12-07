@@ -1,0 +1,7 @@
+# Base dependencies for local development. For the pinned T4 runtime, run: python setup.py
+torch>=2.0
+torchvision
+Pillow
+PyYAML
+numpy
+matplotlib

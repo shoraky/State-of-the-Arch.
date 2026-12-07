@@ -1,0 +1,32 @@
+# Python environments and caches
+/AGENTS.md
+/PROJECT.md
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local data and generated artifacts
+data/
+datasets/
+/artifacts/*
+!/artifacts/.gitkeep
+!/artifacts/runs/
+!/artifacts/analysis/
+!/artifacts/failures/
+/artifacts/runs/*/*_output.txt
+*.pt
+*.pth
+*.ckpt
+!/artifacts/runs/*/best.pt
+
+# Large generated arrays and machine-specific files
+*.npy
+*.npz
+*.parquet
+*.log
+.DS_Store
+Thumbs.db
