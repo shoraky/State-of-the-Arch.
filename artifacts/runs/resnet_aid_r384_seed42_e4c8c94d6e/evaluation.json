@@ -1,0 +1,33 @@
+{
+  "batch_size": 16,
+  "checkpoint": "best.pt",
+  "checkpoint_dev_top1": 96.4,
+  "checkpoint_epoch": 21,
+  "data_dir": "/content/data",
+  "dataset": "aid",
+  "device": "cuda",
+  "environment": {
+    "cuda_runtime": "13.0",
+    "python": "3.13.16",
+    "torch": "2.10.0+cu130"
+  },
+  "evaluated_at_utc": "2026-12-08T01:41:53.116127+00:00",
+  "git_revision": "4d474bcc696dd53838353f9133f88d38be9346c3",
+  "gpu": "Tesla T4",
+  "loss": 0.10225805887789466,
+  "macro_f1": 96.42823338508606,
+  "macro_precision": 96.70838117599487,
+  "macro_recall": 96.3370680809021,
+  "model": "resnet",
+  "num_workers": 2,
+  "parameter_count": 11191902,
+  "precision": "fp32",
+  "run_id": "resnet_aid_r384_seed42_e4c8c94d6e",
+  "samples": 1500,
+  "seed": 42,
+  "split": "test",
+  "split_hash": "50bb0d27f2a58df47d85a2b57e8292230dbfd36bed54d75fb086b1c2a17d806c",
+  "status": "completed",
+  "top1": 96.73333333333333,
+  "top5": 99.93333333333334
+}
