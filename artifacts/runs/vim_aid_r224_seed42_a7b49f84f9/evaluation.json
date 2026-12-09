@@ -1,0 +1,33 @@
+{
+  "batch_size": 16,
+  "checkpoint": "best.pt",
+  "checkpoint_dev_top1": 96.46666666666667,
+  "checkpoint_epoch": 30,
+  "data_dir": "/content/data",
+  "dataset": "aid",
+  "device": "cuda",
+  "environment": {
+    "cuda_runtime": "13.0",
+    "python": "3.13.18",
+    "torch": "2.10.0+cu130"
+  },
+  "evaluated_at_utc": "2026-12-09T19:55:08.728629+00:00",
+  "git_revision": "4d474bcc696dd53838353f9133f88d38be9346c3",
+  "gpu": "Tesla T4",
+  "loss": 0.1821176751018405,
+  "macro_f1": 96.18244171142578,
+  "macro_precision": 96.27939462661743,
+  "macro_recall": 96.18297219276428,
+  "model": "vim",
+  "num_workers": 2,
+  "parameter_count": 6960798,
+  "precision": "fp32",
+  "run_id": "vim_aid_r224_seed42_a7b49f84f9",
+  "samples": 1500,
+  "seed": 42,
+  "split": "test",
+  "split_hash": "50bb0d27f2a58df47d85a2b57e8292230dbfd36bed54d75fb086b1c2a17d806c",
+  "status": "completed",
+  "top1": 96.4,
+  "top5": 99.53333333333333
+}
