@@ -1,0 +1,33 @@
+{
+  "batch_size": 16,
+  "checkpoint": "best.pt",
+  "checkpoint_dev_top1": 96.73333333333333,
+  "checkpoint_epoch": 24,
+  "data_dir": "/content/drive/.shortcut-targets-by-id/1KFbfHZ0G4ZXII1eFoNDUpAG2VIpppLvs/SOTA/data",
+  "dataset": "aid",
+  "device": "cuda",
+  "environment": {
+    "cuda_runtime": "13.0",
+    "python": "3.13.16",
+    "torch": "2.10.0+cu130"
+  },
+  "evaluated_at_utc": "2026-12-09T03:13:20.001124+00:00",
+  "git_revision": "b0527b10d2e8c870b8132bf260eb9fa5936f418d",
+  "gpu": "Tesla T4",
+  "loss": 0.12744638500300545,
+  "macro_f1": 96.86414003372192,
+  "macro_precision": 97.0434308052063,
+  "macro_recall": 96.82128429412842,
+  "model": "deit",
+  "num_workers": 2,
+  "parameter_count": 5603166,
+  "precision": "fp32",
+  "run_id": "deit_aid_r384_seed42_f08e149acc",
+  "samples": 1500,
+  "seed": 42,
+  "split": "test",
+  "split_hash": "50bb0d27f2a58df47d85a2b57e8292230dbfd36bed54d75fb086b1c2a17d806c",
+  "status": "completed",
+  "top1": 97.06666666666666,
+  "top5": 99.8
+}
