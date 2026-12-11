@@ -10,29 +10,69 @@ This project compares three ImageNet-1K pretrained image classifiers after fine-
 
 The study runs all three models on AID at 224x224, 384x384, and 592x592. Model sizes and original pretraining recipes differ, so results compare these specific pretrained backbones rather than parameter-matched architectures. The architecture definitions live in `models/`; the pretrained head is replaced with a 30-class classifier, and all backbone tensors must load from the documented official checkpoint.
 
-## Recorded results
+## Results
 
-All nine experiments have published complete reports. Each result below uses seed 42, 30 fine-tuning epochs, and the checkpoint selected by validation Top-1.
+All nine experiments use AID's fixed 7,000 / 1,500 / 1,500 train/validation/test split, seed 42, and 30 epochs of full fine-tuning from the original ImageNet-1K checkpoint. The checkpoint is selected by validation Top-1; test metrics below use FP32 evaluation. Training uses FP32, batch 16, AdamW (learning rate `1e-4`, weight decay `0.01`), two warm-up epochs, cosine decay to `1e-6`, and gradient clipping at 1.0.
 
-| Model | Input | Validation Top-1 (%) | Test Top-1 (%) | Macro F1 (%) | Training (h) | T4 throughput (images/s) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ResNet-18 | 224 | 95.20 | 96.73 | 96.56 | 0.76 | 2391.7 |
-| ResNet-18 | 384 | 96.40 | 96.73 | 96.43 | 1.07 | 860.1 |
-| ResNet-18 | 592 | 97.00 | 97.07 | 96.87 | 1.88 | 349.8 |
-| DeiT-Tiny | 224 | 95.73 | 96.00 | 95.80 | 0.88 | 2393.0 |
-| DeiT-Tiny | 384 | 96.73 | 97.07 | 96.86 | 1.57 | 750.8 |
-| DeiT-Tiny | 592 | 96.73 | 97.53 | 97.39 | 4.14 | 210.6 |
-| Vim-Tiny | 224 | 96.47 | 96.40 | 96.18 | 1.04 | 423.4 |
-| Vim-Tiny | 384 | 96.47 | 97.27 | 97.07 | 2.28 | 147.7 |
-| Vim-Tiny | 592 | 96.40 | 96.73 | 96.61 | 6.55 | 63.3 |
+### Classification and trained weights
 
-Throughput uses FP16, batch 32, GPU-resident input to logits, 20 warm-up iterations and 100 measured forwards on Tesla T4. Training uses FP32; the reported time sums training and validation epoch time, excluding dataset preparation and recovery/final checkpoint writes. DeiT runs read images from mounted Drive, while ResNet/Vim runs used runtime disk; training times include that storage difference. These are single-seed observations on one fixed split, without estimates of variation across seeds.
+| Model | Input | Parameters (M) | Validation Top-1 (%) | Test Top-1 (%) | Macro F1 (%) | Trained weights |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| ResNet-18 | 224 | 11.19 | 95.20 | 96.73 | 96.56 | [best.pt](https://drive.google.com/file/d/1nnumBQ9MqjXktlRdACQ1qLZRSUCOw_U9/view?usp=drivesdk) |
+| ResNet-18 | 384 | 11.19 | 96.40 | 96.73 | 96.43 | [best.pt](https://drive.google.com/file/d/1uMnt7HwtkQly-8n3tlSFIAmMGWnvPSxv/view?usp=drivesdk) |
+| ResNet-18 | 592 | 11.19 | 97.00 | 97.07 | 96.87 | [best.pt](https://drive.google.com/file/d/1gL8DQDD4J_dHBGCSfqfcWZ794KbV_jJB/view?usp=drivesdk) |
+| DeiT-Tiny | 224 | 5.53 | 95.73 | 96.00 | 95.80 | [best.pt](https://drive.google.com/file/d/1gn7NbL-_CO_ljQQetqNQ5XXgWQI_gbW-/view?usp=drivesdk) |
+| DeiT-Tiny | 384 | 5.60 | 96.73 | 97.07 | 96.86 | [best.pt](https://drive.google.com/file/d/175xYpwi_3eNJmQPlGdWlf8pnzST8XkQR/view?usp=drivesdk) |
+| DeiT-Tiny | 592 | 5.76 | 96.73 | 97.53 | 97.39 | [best.pt](https://drive.google.com/file/d/1tgMtrDoG7T9u4rPbok2FFLtiyXAq-eez/view?usp=drivesdk) |
+| Vim-Tiny | 224 | 6.96 | 96.47 | 96.40 | 96.18 | [best.pt](https://drive.google.com/file/d/1OUNRw9uOcfpKKODlRpflWq7Mtj5tBkrs/view?usp=drivesdk) |
+| Vim-Tiny | 384 | 7.03 | 96.47 | 97.27 | 97.07 | [best.pt](https://drive.google.com/file/d/1bUcz5I2qvqnHvkfh_FTCD9usldpo2OuL/view?usp=drivesdk) |
+| Vim-Tiny | 592 | 7.19 | 96.40 | 96.73 | 96.61 | [best.pt](https://drive.google.com/file/d/1CmRy7RSsIJ7PJtlUU9NQeh7xLv2Js1l8/view?usp=drivesdk) |
 
-The [CSV summary](artifacts/analysis/summary.csv), [analysis manifest](artifacts/analysis/analysis.json), and [overview figure](artifacts/analysis/overview.png) are generated with `python analysis.py` from the [published run reports](artifacts/runs/). Weights are not needed for aggregation; their contents cannot be reverified from JSON alone.
+Weights are hosted in [Google Drive](https://drive.google.com/drive/folders/1DeeENxxdOtnmsDr-HNvZY76qJhXhVxMW), outside Git. Links point to the individual files in each matching run folder; downloading requires the owner's sharing permissions. Checkpoint SHA-256 values and exact parameter counts are recorded in each run's [train.json](artifacts/runs/). File presence and links were checked; checkpoint bytes were not downloaded or rehashed during report generation.
 
-Recorded runtimes use PyTorch 2.10.0+cu130, CUDA 13.0, Torchvision 0.25.0+cu130, mamba-ssm 2.3.2.post1 and causal-conv1d 1.7.0. Python differs: 3.13.16 for ResNet/DeiT and 3.13.18 for Vim. DeiT runs use source revision `b0527b1`; ResNet/Vim use `4d474bc`. Changes between these revisions affect preparation/progress reporting, notebook orchestration and tests; model definitions, optimization steps and benchmarking code are unchanged.
+### NVIDIA T4 benchmark
 
-Batch-1 latency is retained in the CSV, but its cross-resolution ordering needs confirmation: ResNet-18 at 592 measured faster than at 384, and DeiT-Tiny at 592 measured faster than at 224. Repeat benchmarks from the existing saved weights on the same idle T4 before drawing latency scaling conclusions. GPU clocks and competing activity were not recorded, so the cause cannot be established from these reports.
+**Boundary:** GPU-resident input to GPU-resident logits, excluding decoding, transforms, disk I/O and host-to-device transfers. **Precision:** FP16 autocast. **Measurement:** 20 warm-up forwards and 100 measured forwards; CUDA event timing. Latency is the median at batch 1; throughput is measured separately at batch 32 and is not the reciprocal of single-image latency. Memory is peak PyTorch allocated GPU memory at batch 1, not total device memory.
+
+| Model | Input | Median latency (ms/image) ↓ | Throughput (images/s) ↑ | Peak allocated memory (MiB) ↓ | Training + validation (h) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ResNet-18 | 224 | 2.95 | 2391.7 | 79.7 | 0.76 |
+| ResNet-18 | 384 | 5.02 | 860.1 | 85.2 | 1.07 |
+| ResNet-18 | 592 | 3.64 | 349.8 | 103.8 | 1.88 |
+| DeiT-Tiny | 224 | 5.83 | 2393.0 | 42.6 | 0.88 |
+| DeiT-Tiny | 384 | 4.74 | 750.8 | 46.5 | 1.57 |
+| DeiT-Tiny | 592 | 4.67 | 210.6 | 55.4 | 4.14 |
+| Vim-Tiny | 224 | 35.66 | 423.4 | 47.7 | 1.04 |
+| Vim-Tiny | 384 | 39.23 | 147.7 | 52.8 | 2.28 |
+| Vim-Tiny | 592 | 46.51 | 63.3 | 64.2 | 6.55 |
+
+Training time sums training and validation epoch time, excluding dataset preparation and checkpoint writes. DeiT read images from mounted Drive; ResNet/Vim used runtime disk. Storage and separate runtime sessions affect the interpretation of timing comparisons.
+
+![AID classification accuracy, latency, throughput, training time and memory across resolutions](artifacts/analysis/overview.png)
+
+[Vector overview (SVG)](artifacts/analysis/overview.svg) · [CSV metrics](artifacts/analysis/summary.csv) · [Analysis manifest](artifacts/analysis/analysis.json)
+
+### Validation learning curves
+
+The curves show raw validation Top-1 for each resolution. Markers identify the selected checkpoint; no smoothing or test-driven checkpoint selection is applied.
+
+![Validation learning curves at 224, 384 and 592 pixels](artifacts/analysis/learning_curves.png)
+
+[Vector learning curves (SVG)](artifacts/analysis/learning_curves.svg)
+
+### Interpretation and reproducibility
+
+- These are single-seed observations on one fixed split; there is no estimate of variability across seeds. Backbone sizes and pretraining recipes differ.
+- The highest observed test Top-1 is 97.53% for DeiT-Tiny at 592. This is a descriptive result, not a claim of statistically significant superiority.
+- Batch-1 latency scaling needs confirmation: ResNet-18 at 592 measured faster than at 384, and DeiT-Tiny at 592 measured faster than at 224. GPU clocks and competing activity were not recorded. Repeat inference benchmarks from the saved weights on the same idle T4 before drawing latency scaling conclusions.
+- The recorded stack uses PyTorch 2.10.0+cu130, Torchvision 0.25.0+cu130, CUDA 13.0, mamba-ssm 2.3.2.post1 and causal-conv1d 1.7.0. Python is 3.13.16 for ResNet/DeiT and 3.13.18 for Vim.
+- DeiT runs use source revision `b0527b1`; ResNet/Vim use `4d474bc`. Intervening changes affect preparation/progress reporting, notebook orchestration and tests; model definitions, optimization steps and benchmarking code are unchanged.
+
+Regenerate the CSV, JSON manifest, 300-DPI PNG figures and scalable SVG figures from all [run reports](artifacts/runs/) without downloading weights:
+
+```bash
+python analysis.py
+```
 
 ## Data and evaluation protocol
 
