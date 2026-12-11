@@ -119,20 +119,20 @@ def plot_results(rows, summary, output_dir):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    fig, axes = plt.subplots(1, 2, figsize=(12, 6))
     for row in rows:
         axes[0].plot([p["epoch"] for p in row["history"]],
                      [p["dev_top1"] for p in row["history"]],
                      label=f"{row['dataset']} {row['model']} r{row['resolution']} seed {row['seed']}")
     for point in summary:
-        axes[1].scatter(point["latency_ms_mean"], point["test_top1_mean"])
-        axes[1].annotate(f"{point['dataset']} {point['model']} r{point['resolution']}",
-                         (point["latency_ms_mean"], point["test_top1_mean"]))
+        axes[1].scatter(point["latency_ms_mean"], point["test_top1_mean"],
+                        label=f"{point['dataset']} {point['model']} r{point['resolution']}")
     axes[0].set(xlabel="Epoch", ylabel="Validation Top-1 (%)")
     axes[1].set(xlabel="Median latency (ms/image)", ylabel="Test Top-1 (%)")
-    if axes[0].lines:
-        axes[0].legend()
     for ax in axes:
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16),
+                      ncol=2, fontsize=8)
         ax.grid(alpha=0.25)
     fig.tight_layout()
     fig.savefig(output_dir / "overview.png", dpi=160)
