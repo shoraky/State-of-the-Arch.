@@ -68,6 +68,9 @@ def collect_runs(runs_dir):
                    "latency_ms": batch_one["median_ms_per_batch"],
                    "memory_mib": batch_one["peak_allocated_mib"],
                    "throughput_images_s": throughput["throughput_images_per_s"],
+                   "throughput_batch_size": throughput["batch_size"],
+                   "benchmark_precision": benchmark["precision"],
+                   "benchmark_gpu": benchmark["gpu"],
                    "training_hours": train["training_seconds"] / 3600,
                    "history": history,
                    "protocol": digest({"split": resolved["split_hash"],
@@ -116,27 +119,104 @@ def summarize(rows):
 
 
 def plot_results(rows, summary, output_dir):
+    """Export comparable metrics and unsmoothed validation curves for publication."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(1, 2, figsize=(12, 6))
-    for row in rows:
-        axes[0].plot([p["epoch"] for p in row["history"]],
-                     [p["dev_top1"] for p in row["history"]],
-                     label=f"{row['dataset']} {row['model']} r{row['resolution']} seed {row['seed']}")
-    for point in summary:
-        axes[1].scatter(point["latency_ms_mean"], point["test_top1_mean"],
-                        label=f"{point['dataset']} {point['model']} r{point['resolution']}")
-    axes[0].set(xlabel="Epoch", ylabel="Validation Top-1 (%)")
-    axes[1].set(xlabel="Median latency (ms/image)", ylabel="Test Top-1 (%)")
-    for ax in axes:
-        if ax.get_legend_handles_labels()[0]:
-            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16),
-                      ncol=2, fontsize=8)
-        ax.grid(alpha=0.25)
-    fig.tight_layout()
-    fig.savefig(output_dir / "overview.png", dpi=160)
-    plt.close(fig)
+    from matplotlib.lines import Line2D
+    from matplotlib.ticker import LogLocator, MaxNLocator, ScalarFormatter
+
+    models = {"resnet": ("ResNet-18", "#0072B2", "o"),
+              "deit": ("DeiT-Tiny", "#D55E00", "s"),
+              "vim": ("Vim-Tiny", "#009E73", "^")}
+    resolutions = (224, 384, 592)
+    points = {(p["model"], p["resolution"]): p for p in summary}
+    legend = [Line2D([], [], label=name, color=color, marker=marker,
+                     linewidth=2, markersize=7)
+              for name, color, marker in models.values()]
+    style = {"font.family": "DejaVu Sans", "font.size": 11,
+             "axes.labelcolor": "#334155", "text.color": "#0F172A",
+             "axes.edgecolor": "#CBD5E1", "axes.spines.top": False,
+             "axes.spines.right": False, "axes.titleweight": "bold",
+             "axes.titlesize": 13, "axes.titlepad": 14,
+             "svg.fonttype": "none", "svg.hashsalt": "aid-analysis"}
+
+    def finish(fig, stem, bottom, top=0.87, legend_y=0.90):
+        fig.legend(handles=legend, loc="upper center", bbox_to_anchor=(0.5, legend_y),
+                   ncol=3, frameon=False, columnspacing=3)
+        fig.text(0.06, 0.025, bottom, fontsize=9, color="#475569", va="bottom")
+        fig.tight_layout(rect=(0.02, 0.065, 0.99, top), h_pad=3, w_pad=2.5)
+        for extension in ("png", "svg"):
+            fig.savefig(output_dir / f"{stem}.{extension}", dpi=300,
+                        facecolor="white", metadata={"Date": None} if extension == "svg" else None)
+        plt.close(fig)
+
+    def decorate(ax):
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color="#E2E8F0", linewidth=0.8)
+        ax.tick_params(length=0, pad=8)
+
+    with plt.rc_context(style):
+        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        fig.text(0.06, 0.98, "AID | Accuracy and efficiency", va="top",
+                 fontsize=22, fontweight="bold")
+        seeds = sorted({row["seed"] for row in rows})
+        fig.text(0.06, 0.93, f"{len(rows)} completed runs  /  seeds: {', '.join(map(str, seeds)) or 'none'}"
+                 "  /  checkpoints selected on validation", color="#475569", va="top")
+        metrics = [("test_top1", "a  Test accuracy", "Top-1 (%)", False),
+                   ("macro_f1", "b  Class-balanced performance", "Macro F1 (%)", False),
+                   ("latency_ms", "c  Single-image latency | lower is better", "Median latency (ms), log scale", True),
+                   ("throughput_images_s", "d  Batched inference | higher is better", "Throughput (images/s), log scale", True),
+                   ("training_hours", "e  Training + validation time", "Epoch time total (hours)", False),
+                   ("memory_mib", "f  Inference memory | batch 1", "Peak allocated memory (MiB)", False)]
+        for ax, (metric, title, label, logarithmic) in zip(axes.flat, metrics):
+            for model, (_, color, marker) in models.items():
+                values = [points.get((model, size)) for size in resolutions]
+                means = [p[f"{metric}_mean"] if p else float("nan") for p in values]
+                ax.plot(range(3), means, color=color, marker=marker,
+                        linewidth=2.2, markersize=7)
+                for x, point in enumerate(values):
+                    # Show variation across seeds only when it was actually measured.
+                    if point and point[f"{metric}_std"] is not None:
+                        ax.errorbar(x, means[x], yerr=point[f"{metric}_std"],
+                                    color=color, capsize=4, linewidth=1.3)
+            ax.set(title=title, xlabel="Input resolution (pixels)", ylabel=label,
+                   xticks=range(3), xticklabels=resolutions, xlim=(-0.15, 2.15))
+            if logarithmic:
+                ax.set_yscale("log")
+                ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
+                ax.yaxis.set_major_formatter(ScalarFormatter())
+            elif metric not in ("test_top1", "macro_f1"):
+                ax.set_ylim(bottom=0)
+            decorate(ax)
+        precisions = ", ".join(sorted({r["benchmark_precision"].upper() for r in rows})) or "unavailable"
+        batches = ", ".join(map(str, sorted({r["throughput_batch_size"] for r in rows}))) or "unavailable"
+        finish(fig, "overview", f"{precisions} GPU-resident inference; latency batch 1, throughput batch {batches}.\n"
+               "Points are seed means; error bars show seed SD when available. Single-seed results have no uncertainty estimate.\n"
+               "Timing reflects recorded runtimes and storage. Recheck latency scaling on a common idle GPU.")
+
+        fig, axes = plt.subplots(1, 3, figsize=(15, 5.7), sharey=True)
+        fig.text(0.06, 0.98, "AID | Validation learning curves", va="top",
+                 fontsize=22, fontweight="bold")
+        fig.text(0.06, 0.89, "Raw epoch measurements  /  no smoothing  /  test data excluded",
+                 color="#475569", va="top")
+        for ax, size in zip(axes, resolutions):
+            for row in rows:
+                if row["resolution"] != size:
+                    continue
+                _, color, marker = models[row["model"]]
+                ax.plot([p["epoch"] for p in row["history"]],
+                        [p["dev_top1"] for p in row["history"]], color=color,
+                        linewidth=1.8, alpha=0.85)
+                ax.scatter(row["best_epoch"], row["val_top1"], color=color,
+                           marker=marker, s=65, edgecolor="white", linewidth=0.8, zorder=3)
+            ax.set(title=f"{size} × {size}", xlabel="Epoch")
+            ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=6))
+            decorate(ax)
+        axes[0].set_ylabel("Validation Top-1 (%)")
+        finish(fig, "learning_curves", "Each line is one run; markers identify the checkpoint selected by validation Top-1.\n"
+               "Missing experiments are omitted; the analysis manifest records incomplete or incompatible runs.",
+               top=0.77, legend_y=0.83)
 
 
 def analyze(runs_dir, output_dir):

@@ -20,6 +20,8 @@
   },
   "runs": [
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 23,
       "dataset": "aid",
       "latency_ms": 5.830656051635742,
@@ -42,11 +44,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 96.0,
       "test_top5": 99.66666666666667,
+      "throughput_batch_size": 32,
       "throughput_images_s": 2393.025915653468,
       "training_hours": 0.8770685562583329,
       "val_top1": 95.73333333333333
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 24,
       "dataset": "aid",
       "latency_ms": 4.735872030258179,
@@ -69,11 +74,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 97.06666666666666,
       "test_top5": 99.8,
+      "throughput_batch_size": 32,
       "throughput_images_s": 750.8420278142427,
       "training_hours": 1.5743340757722222,
       "val_top1": 96.73333333333333
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 30,
       "dataset": "aid",
       "latency_ms": 4.669392108917236,
@@ -96,11 +104,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 97.53333333333333,
       "test_top5": 99.93333333333334,
+      "throughput_batch_size": 32,
       "throughput_images_s": 210.63591824513438,
       "training_hours": 4.143172646843333,
       "val_top1": 96.73333333333333
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 30,
       "dataset": "aid",
       "latency_ms": 2.9500479698181152,
@@ -123,11 +134,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 96.73333333333333,
       "test_top5": 99.8,
+      "throughput_batch_size": 32,
       "throughput_images_s": 2391.6923579141194,
       "training_hours": 0.7648435317325,
       "val_top1": 95.2
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 21,
       "dataset": "aid",
       "latency_ms": 5.020576000213623,
@@ -150,11 +164,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 96.73333333333333,
       "test_top5": 99.93333333333334,
+      "throughput_batch_size": 32,
       "throughput_images_s": 860.0529449096824,
       "training_hours": 1.067266187874165,
       "val_top1": 96.4
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 28,
       "dataset": "aid",
       "latency_ms": 3.635535955429077,
@@ -177,11 +194,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 97.06666666666666,
       "test_top5": 100.0,
+      "throughput_batch_size": 32,
       "throughput_images_s": 349.80581229771116,
       "training_hours": 1.879047529206389,
       "val_top1": 97.0
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 30,
       "dataset": "aid",
       "latency_ms": 35.656063079833984,
@@ -204,11 +224,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 96.4,
       "test_top5": 99.53333333333333,
+      "throughput_batch_size": 32,
       "throughput_images_s": 423.3853475308519,
       "training_hours": 1.0419844044063888,
       "val_top1": 96.46666666666667
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 30,
       "dataset": "aid",
       "latency_ms": 39.22894477844238,
@@ -231,11 +254,14 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 97.26666666666667,
       "test_top5": 99.73333333333333,
+      "throughput_batch_size": 32,
       "throughput_images_s": 147.7396172205745,
       "training_hours": 2.2837393431722215,
       "val_top1": 96.46666666666667
     },
     {
+      "benchmark_gpu": "Tesla T4",
+      "benchmark_precision": "fp16",
       "best_epoch": 23,
       "dataset": "aid",
       "latency_ms": 46.50508689880371,
@@ -258,6 +284,7 @@
       "shared_protocol": "a7ac47b78bbc3d76725f9bcf26b27c2ebf25e8bac57880e13755cf86c48c898a",
       "test_top1": 96.73333333333333,
       "test_top5": 99.8,
+      "throughput_batch_size": 32,
       "throughput_images_s": 63.333773237104964,
       "training_hours": 6.547825527305278,
       "val_top1": 96.4
